@@ -4,32 +4,48 @@ import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { WhatsAppIcon } from "@/components/ui/Icons";
 import { routes } from "@/lib/routes";
+import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
 /**
  * Client-side actions for the /thank-you bridge page.
- *  - Fires the Meta Pixel custom event `AppointmentRequest` exactly once on
- *    load — but only once window.fbq is actually available. The Meta Pixel base
- *    code loads `afterInteractive`, so on this page it can initialise *after*
- *    this effect runs; we poll briefly until `fbq` exists and only then fire
- *    (and lock the guard). We use a custom event because Meta suppresses the
- *    standard `Lead` event under its health/sensitive-category restrictions.
- *  - On "Continue to WhatsApp": fires `Contact`, waits briefly so the beacon
- *    dispatches, then navigates to the (already-validated) WhatsApp URL.
  *
- * Uses the existing global Meta Pixel — no new pixel is installed.
+ * PRIVACY: this page must never expose patient information to Meta Pixel, GTM,
+ * GA4 or Vercel Analytics. We therefore:
+ *   - Build the WhatsApp link from the site's GENERIC message (lib/whatsapp),
+ *     never from a per-patient `wa` URL passed in the query string.
+ *   - Immediately strip any legacy `?wa=` payload from the address bar (via
+ *     history.replaceState) so it can't be read by later analytics events or
+ *     copied/shared. (The GHL redirect is being moved to `?submitted=1`; until
+ *     every cached form flips over, we still handle a legacy `?wa=` gracefully.)
+ *
+ * Behavioural event `AppointmentRequest` and the confirmation gated
+ * `LeadSubmitted(method:"appointment")` are EXISTING events and are unchanged.
+ * The previous standard `Contact` event has been removed (restricted).
  */
-export function ThankYouActions({ waUrl }: { waUrl: string }) {
+export function ThankYouActions() {
   const leadFired = useRef(false);
+  // Generic, PII-free WhatsApp deep link (same as every other WhatsApp CTA).
+  const waUrl = buildWhatsAppUrl();
 
   useEffect(() => {
     if (leadFired.current) return;
 
-    // Only a genuine GHL submission redirect should count as a Lead. GHL's
-    // redirect carries `?wa=` (and optionally `?submitted=1`); a direct visit,
-    // reload, bookmark or back-navigation has neither. A one-time session guard
-    // stops the same genuine submission being counted twice (reload/back-nav).
+    // A genuine GHL submission redirect carries `?submitted=1` (new) or a legacy
+    // `?wa=` (old, still in flight). A direct visit/reload/bookmark has neither.
+    // A one-time session guard stops the same submission being counted twice.
     const params = new URLSearchParams(window.location.search);
     const genuineSubmission = params.get("submitted") === "1" || params.has("wa");
+
+    // Scrub any legacy per-patient `wa` payload out of the visible URL so it is
+    // not exposed to analytics/sharing. Keep a clean `?submitted=1` marker.
+    if (params.has("wa")) {
+      try {
+        window.history.replaceState(null, "", `${window.location.pathname}?submitted=1`);
+      } catch {
+        /* history unavailable — ignore */
+      }
+    }
+
     const SESSION_KEY = "sc_lead_appt_fired";
     let alreadyCounted = false;
     try {
@@ -52,7 +68,7 @@ export function ThankYouActions({ waUrl }: { waUrl: string }) {
       if (typeof window.fbq === "function") {
         // Behavioural event (unchanged) — fires on every thank-you load.
         window.fbq("trackCustom", "AppointmentRequest");
-        // Lead conversion — only a genuine, not-yet-counted submission.
+        // Lead conversion (existing) — only a genuine, not-yet-counted submission.
         if (shouldFireLead) {
           window.fbq("trackCustom", "LeadSubmitted", { method: "appointment" });
           try {
@@ -78,11 +94,9 @@ export function ThankYouActions({ waUrl }: { waUrl: string }) {
   }, []);
 
   const handleContinue = () => {
-    window.fbq?.("track", "Contact");
-    // Give the pixel a moment to send before leaving the page.
-    window.setTimeout(() => {
-      window.location.href = waUrl;
-    }, 250);
+    // No tracking event here (the restricted Contact event was removed). Just
+    // open WhatsApp with the generic, PII-free message.
+    window.location.href = waUrl;
   };
 
   return (

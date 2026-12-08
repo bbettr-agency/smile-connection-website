@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
 import { CheckIcon } from "@/components/ui/Icons";
-import { site } from "@/lib/site";
 import { ThankYouActions } from "./ThankYouActions";
 
 /**
- * Post-submission bridge page for the GoHighLevel form.
- * GHL redirects here after a successful submission, passing a completed
- * WhatsApp URL in the `wa` query param (e.g. /thank-you?wa=<encoded-url>).
+ * Post-submission bridge page for the GoHighLevel appointment form.
+ * GHL redirects here after a successful submission with `?submitted=1`.
  *
- * Hidden from search: noindex/nofollow, excluded from sitemap (it's not in the
- * route registry), and not linked from navigation.
+ * PRIVACY: this page intentionally reads NO patient data from the URL. It does
+ * not accept or resolve a per-patient `wa` payload any more — the "Continue to
+ * WhatsApp" button uses the site's generic WhatsApp message (see
+ * ThankYouActions) so that no personal/health information is ever placed in the
+ * URL where Meta Pixel / GTM / GA4 / Vercel Analytics could capture it.
+ *
+ * Hidden from search: noindex/nofollow, excluded from sitemap (not in the route
+ * registry), and not linked from navigation.
  */
 export const metadata: Metadata = {
   title: "Thank You",
@@ -21,56 +25,7 @@ export const metadata: Metadata = {
   },
 };
 
-/**
- * Safely resolve the `wa` param to a real WhatsApp URL.
- * Decodes if still percent-encoded, then validates it points to WhatsApp —
- * anything else (missing, malformed, or an off-domain URL) falls back to the
- * practice's default WhatsApp number, which also prevents open-redirect abuse.
- */
-function resolveWhatsAppUrl(raw?: string | string[]): string {
-  const fallback = site.contact.whatsappLink; // https://wa.me/27794716319
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (!value) return fallback;
-
-  let candidate = value;
-  // Next.js already decodes the query string once, so GHL's (double-encoded)
-  // WhatsApp link arrives here as a ready-to-use
-  // "https://wa.me/...?text=...%0A..." URL. We must NOT decode it again — that
-  // would turn %0A into real newlines, which the URL parser then strips,
-  // destroying the message line breaks. Only decode when the value isn't yet
-  // an absolute URL (defensive, e.g. if it ever arrives still-encoded).
-  if (!/^https?:\/\//i.test(candidate)) {
-    try {
-      candidate = decodeURIComponent(candidate);
-    } catch {
-      /* malformed encoding — keep the raw value and let URL parsing decide */
-    }
-  }
-
-  try {
-    const url = new URL(candidate);
-    const host = url.hostname.toLowerCase();
-    const isWhatsApp =
-      host === "wa.me" ||
-      host === "whatsapp.com" ||
-      host === "api.whatsapp.com" ||
-      host.endsWith(".whatsapp.com");
-    // Return the validated original string (not url.toString(), which would
-    // re-encode/strip characters and break the message's encoded newlines).
-    if (url.protocol === "https:" && isWhatsApp) return candidate;
-  } catch {
-    /* not a valid absolute URL */
-  }
-  return fallback;
-}
-
-export default function ThankYouPage({
-  searchParams,
-}: {
-  searchParams: { wa?: string | string[] };
-}) {
-  const waUrl = resolveWhatsAppUrl(searchParams?.wa);
-
+export default function ThankYouPage() {
   return (
     <section className="relative overflow-hidden bg-soft-blue">
       <div className="absolute inset-0 bg-hero-glow" aria-hidden="true" />
@@ -89,7 +44,7 @@ export default function ThankYouPage({
             appointment details already prepared.
           </p>
 
-          <ThankYouActions waUrl={waUrl} />
+          <ThankYouActions />
         </div>
       </div>
     </section>
