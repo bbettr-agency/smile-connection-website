@@ -180,6 +180,11 @@ export function AppointmentForm() {
       });
       const json = (await res.json().catch(() => null)) as { ok?: boolean; firstName?: string; service?: string; whenToVisit?: string } | null;
       if (res.ok && json?.ok) {
+        // Standard Meta Lead conversion — fires ONCE on a genuinely captured
+        // appointment enquiry (after the GHL webhook accepted it). No parameters
+        // are sent: no name, email, phone, service, value or notes — Meta only
+        // attaches its own non-patient identifiers (fbp, user-agent, IP).
+        if (typeof window.fbq === "function") window.fbq("track", "Lead");
         setDone({
           firstName: (json.firstName || data.fullName.trim().split(/\s+/)[0] || "").trim(),
           service: json.service || data.service,

@@ -85,10 +85,15 @@ export function WhatsAppLeadProvider({ children }: { children: React.ReactNode }
     e.preventDefault();
     const waUrl = buildWhatsAppUrl();
 
-    // First-party lead capture to GHL only (best-effort, keepalive). No Meta
-    // Pixel event is fired here — Meta blocks custom events for this dataset.
+    // First-party lead capture to GHL (best-effort, keepalive) + the standard
+    // Meta Lead conversion, fired ONCE when the mini-form details are captured.
+    // No parameters are sent to Meta (no name, email, phone, value) — only Meta's
+    // own non-patient identifiers (fbp, user-agent, IP) are attached.
     const payload = buildLeadPayload(name, email, phone);
-    if (payload) postLead(payload);
+    if (payload) {
+      postLead(payload);
+      if (typeof window.fbq === "function") window.fbq("track", "Lead");
+    }
 
     // Open WhatsApp immediately (same tab — most reliable in Meta/IG in-app
     // browsers). Never blocked by capture.
