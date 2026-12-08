@@ -1,102 +1,80 @@
 import { NextResponse } from "next/server";
 import { site } from "@/lib/site";
+import { submitLead, ATTR_KEYS } from "@/lib/ghl";
 
-// Node runtime; always dynamic. Thin proxy → GHL Inbound Webhook.
+// Node runtime; always dynamic. WhatsApp mini-form → GHL (server-side, same
+// authoritative path as the appointment form: upsert + attribution + opp).
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const ALLOWED_KEYS = [
-  "first_name",
-  "last_name",
-  "name",
-  "email",
-  "phone",
-  "source",
-  "tag",
-  "page",
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-  "campaign_id",
-  "adset_id",
-  "ad_id",
-] as const;
-
 /**
- * Reply the browser can act on: { ok } signals whether GHL ACCEPTED the lead
- * (webhook returned 2xx). Capture is best-effort — the client fires no Meta
- * Pixel event and never blocks WhatsApp on the result. Errors never throw and
- * never expose internals.
+ * Reply the browser can act on: { ok } reflects whether GHL accepted the lead.
+ * Capture is best-effort — the client never blocks WhatsApp on the result and
+ * fires no Meta Pixel event. No patient information is logged.
+ *
+ * Uses the shared lib/ghl submitLead so WhatsApp leads reliably get: contact
+ * upsert (dedupe), all 8 attribution fields (first-touch preserved), the lead
+ * tag and a deduped opportunity — without depending on a GHL UI workflow to map
+ * fields.
  */
 const reply = (ok: boolean, status = 200) => NextResponse.json({ ok }, { status });
 
-function sanitise(value: unknown): string {
+function clean(value: unknown, max = 200): string {
   if (typeof value !== "string") return "";
   // eslint-disable-next-line no-control-regex
-  return value.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 500);
+  return value.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, max);
 }
 
 export async function POST(request: Request) {
-  // Lightweight same-origin guard (reduces external abuse of the proxy).
   const origin = request.headers.get("origin");
   if (origin) {
     try {
-      if (new URL(origin).host !== new URL(site.url).host && new URL(origin).host !== request.headers.get("host")) {
-        return reply(false, 403);
-      }
+      const o = new URL(origin).host;
+      if (o !== new URL(site.url).host && o !== request.headers.get("host")) return reply(false, 403);
     } catch {
       return reply(false, 403);
     }
   }
 
-  // Parse the body (fetch sends JSON; a sendBeacon fallback would too).
-  let raw: unknown;
+  let raw: Record<string, unknown>;
   try {
     const text = await request.text();
-    if (!text || text.length > 8000) return reply(false); // size cap
-    raw = JSON.parse(text);
+    if (!text || text.length > 8000) return reply(false);
+    raw = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return reply(false);
   }
   if (!raw || typeof raw !== "object") return reply(false);
 
-  // Whitelist + sanitise fields.
-  const src = raw as Record<string, unknown>;
-  const payload: Record<string, string> = {};
-  for (const key of ALLOWED_KEYS) {
-    const v = sanitise(src[key]);
-    if (v) payload[key] = v;
+  const email = clean(raw.email, 160).toLowerCase();
+  const phone = clean(raw.phone, 40);
+  const name = clean(raw.name, 160);
+  const first = clean(raw.first_name, 80) || name.split(/\s+/)[0] || "";
+  const last = clean(raw.last_name, 80) || name.split(/\s+/).slice(1).join(" ");
+  if (!email && !phone) return reply(false);
+
+  const attribution: Record<string, string> = {};
+  for (const k of ATTR_KEYS) {
+    const v = clean(raw[k], 200);
+    if (v) attribution[k] = v;
   }
-  // Nothing useful to forward.
-  if (!payload.name && !payload.email && !payload.phone) return reply(false);
 
-  const webhook = process.env.GHL_WHATSAPP_WEBHOOK_URL;
-  if (!webhook) return reply(false); // not configured → cannot confirm
-
-  // Forward to GHL. We report ok:true ONLY if GHL accepts (2xx). Short timeout
-  // so a slow/unavailable GHL becomes ok:false rather than hanging.
-  let ok = false;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(webhook, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
+    const result = await submitLead({
+      firstName: first || "WhatsApp Enquiry",
+      lastName: last,
+      email: email || undefined,
+      phone: phone || undefined,
+      attribution,
+      source: clean(raw.source, 80) || "Meta Ads / Website",
+      opportunityName: name || first || "WhatsApp Enquiry",
     });
-    clearTimeout(timer);
-    ok = res.ok; // GHL accepted the payload for processing
+    return reply(result.ok);
   } catch {
-    ok = false; // timeout / network / abort → not confirmed
+    return reply(false);
   }
-
-  return reply(ok);
 }
 
-// Reject other methods quietly.
 export async function GET() {
   return reply(false, 405);
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Breadcrumbs } from "@/components/sections/Breadcrumbs";
-import { ContactForm } from "@/components/sections/ContactForm";
+import { AppointmentForm } from "@/components/sections/AppointmentForm";
 import { EmergencyBlock } from "@/components/sections/EmergencyBlock";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { Button, buttonClasses } from "@/components/ui/Button";
@@ -105,9 +105,9 @@ export default function ContactPage() {
 
             {/* Booking form */}
             <div>
-              <div className="lg:sticky lg:top-24">
+              <div>
                 <h2 className="mb-4 text-xl font-bold text-navy-800">Request your consultation</h2>
-                <ContactForm />
+                <AppointmentForm />
               </div>
             </div>
           </div>
