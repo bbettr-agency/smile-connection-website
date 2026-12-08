@@ -1,22 +1,29 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
 import { site } from "@/lib/site";
-import { submitLead, ATTR_KEYS } from "@/lib/ghl";
+import { ATTR_KEYS } from "@/lib/ghl";
 
-// Node runtime; always dynamic. Native appointment form → GHL (server-side).
+// Node runtime; always dynamic. Native appointment form → GHL INBOUND WEBHOOK.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
  * Native appointment-form submission endpoint.
  *
+ * Architecture: the website validates and then FORWARDS the complete submission
+ * to a GHL inbound webhook. GHL workflows own all operational logic (contact
+ * create/update, custom fields, first-touch attribution, tags, opportunity,
+ * pipeline/stage, notifications). The website no longer creates contacts, tags
+ * or opportunities itself.
+ *
  * Security/privacy:
- *  - GHL credentials are server-only (env) — never exposed to the client.
+ *  - The webhook URL is server-only (GHL_APPOINTMENT_WEBHOOK_URL env) — never in
+ *    frontend code, never committed.
  *  - Same-origin guard + honeypot + timing + size cap + light rate limit.
  *  - Patient data is NEVER logged.
- *  - Returns success ONLY when GHL genuinely accepted the contact (no false
- *    success). Contact upsert + opportunity dedupe make retries idempotent.
- *  - Response returns only minimal, non-sensitive data (first name, preferred
- *    time) for the in-memory personalized WhatsApp message.
+ *  - Success is returned only when the webhook accepts the payload (2xx).
+ *  - The response returns only minimal, non-sensitive data (first name, service,
+ *    preferred visit time) for the in-memory personalized WhatsApp message.
  */
 
 const json = (status: number, data: Record<string, unknown>) => NextResponse.json(data, { status });
@@ -27,8 +34,8 @@ function clean(v: unknown, max = 500): string {
   return v.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, max);
 }
 
-// Best-effort in-memory rate limit (per instance). Not a distributed limiter —
-// the honeypot + timing checks are the primary spam defence (no extra infra).
+// Best-effort in-memory rate limit (per instance). Honeypot + timing are the
+// primary spam defence (no extra infra).
 const HITS = new Map<string, number[]>();
 const RL_WINDOW_MS = 60_000;
 const RL_MAX = 8;
@@ -37,7 +44,7 @@ function rateLimited(ip: string): boolean {
   const arr = (HITS.get(ip) || []).filter((t) => now - t < RL_WINDOW_MS);
   arr.push(now);
   HITS.set(ip, arr);
-  if (HITS.size > 5000) HITS.clear(); // crude memory cap
+  if (HITS.size > 5000) HITS.clear();
   return arr.length > RL_MAX;
 }
 
@@ -66,8 +73,8 @@ export async function POST(request: Request) {
   }
   if (!raw || typeof raw !== "object") return json(400, { ok: false });
 
-  // Spam: honeypot must be empty; a human takes more than ~2s to complete 3 steps.
-  if (clean(raw.company)) return json(200, { ok: true }); // silently accept bots, do nothing
+  // Spam: honeypot must be empty; a human takes more than ~2s over three steps.
+  if (clean(raw.company)) return json(200, { ok: true }); // silently accept bots, forward nothing
   const elapsed = Number(raw.t);
   if (Number.isFinite(elapsed) && elapsed > 0 && elapsed < 2000) return json(200, { ok: true });
 
@@ -88,41 +95,62 @@ export async function POST(request: Request) {
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const phoneOk = phone.replace(/[^\d]/g, "").length >= 7;
   if (!firstName || !emailOk || !phoneOk || !service || !whenToVisit || !notes) return json(422, { ok: false, error: "invalid" });
-  // Consent is mandatory for a healthcare enquiry.
   if (!whatsappConsent || !bookingRequestAck || !consent) return json(422, { ok: false, error: "consent_required" });
 
-  // Attribution (first-touch handled server-side in submitLead).
-  const attrRaw = (raw.attribution && typeof raw.attribution === "object" ? raw.attribution : {}) as Record<string, unknown>;
+  // Attribution (first-touch preservation is handled by the GHL workflow).
   const attribution: Record<string, string> = {};
   for (const k of ATTR_KEYS) {
-    const v = clean(attrRaw[k], 200);
+    const v = clean((raw.attribution as Record<string, unknown> | undefined)?.[k], 200);
     if (v) attribution[k] = v;
   }
 
-  let result;
+  // Build the exact payload the GHL workflow is mapped to (multi-select fields
+  // as arrays). Patient data goes to GHL only — never to analytics or logs.
+  const payload = {
+    full_name: fullName,
+    first_name: firstName,
+    last_name: lastName,
+    phone,
+    email,
+    service: [service],
+    when_to_visit: [whenToVisit],
+    whatsapp_consent: [whatsappConsent],
+    notes,
+    booking_request_ack: [bookingRequestAck],
+    terms_accepted: consent,
+    privacy_consent: consent,
+    source: "Website Appointment Form",
+    enquiry_type: "appointment",
+    submission_id: randomUUID(),
+    submitted_at: new Date().toISOString(),
+    ...attribution,
+  };
+
+  const webhook = process.env.GHL_APPOINTMENT_WEBHOOK_URL;
+  if (!webhook) return json(503, { ok: false, error: "not_configured" });
+
+  // Forward to the GHL inbound webhook. Success = GHL accepted it (2xx).
+  let ok = false;
   try {
-    result = await submitLead({
-      firstName,
-      lastName,
-      email,
-      phone,
-      service,
-      whenToVisit,
-      whatsappConsent,
-      bookingRequestAck,
-      notes,
-      attribution,
-      source: "Website Appointment Form",
-      opportunityName: fullName,
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(webhook, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+      cache: "no-store",
     });
+    clearTimeout(timer);
+    ok = res.ok;
   } catch {
-    return json(502, { ok: false, error: "crm_unavailable" });
+    ok = false;
   }
 
-  if (!result.ok) return json(502, { ok: false, error: "crm_failed" });
+  if (!ok) return json(502, { ok: false, error: "crm_unavailable" });
 
   // Minimal, non-sensitive payload for the in-memory personalized WhatsApp step.
-  return json(200, { ok: true, firstName: result.firstName || firstName, service: result.service || service, whenToVisit: result.whenToVisit || whenToVisit });
+  return json(200, { ok: true, firstName, service, whenToVisit });
 }
 
 export async function GET() {
