@@ -14,10 +14,9 @@ import { getStoredUtmsQuery } from "@/lib/whatsapp";
  * attribution — the safest supported passthrough (GHL reads them from the URL).
  *
  * Conversion tracking note:
- * Meta Pixel `LeadSubmitted(method:"appointment")` / `AppointmentRequest` /
- * `Contact` are fired on the /thank-you bridge page (where GHL redirects after a
- * successful submission), NOT here — keeping the embed clean and Lead counted
- * once per genuine submission.
+ * No Meta Pixel custom events are fired for this form — Meta blocks them for this
+ * dataset. The appointment conversion is recorded by the existing URL-based
+ * "Website Lead" custom conversion (standard PageView on /thank-you).
  */
 export function ContactForm() {
   const [loaded, setLoaded] = useState(false);

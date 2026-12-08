@@ -26,9 +26,9 @@ const ALLOWED_KEYS = [
 
 /**
  * Reply the browser can act on: { ok } signals whether GHL ACCEPTED the lead
- * (webhook returned 2xx). The client fires LeadSubmitted only on ok:true.
- * Errors never throw and never expose internals; a non-ok reply simply means
- * "not confirmed" — the client still opens WhatsApp regardless.
+ * (webhook returned 2xx). Capture is best-effort — the client fires no Meta
+ * Pixel event and never blocks WhatsApp on the result. Errors never throw and
+ * never expose internals.
  */
 const reply = (ok: boolean, status = 200) => NextResponse.json({ ok }, { status });
 

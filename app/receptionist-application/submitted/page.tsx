@@ -2,14 +2,16 @@ import type { Metadata } from "next";
 import { Logo } from "@/components/ui/Logo";
 import { CheckIcon } from "@/components/ui/Icons";
 import { site } from "@/lib/site";
-import { SubmittedTracker } from "./SubmittedTracker";
 
 /**
  * Recruitment application success page — GHL redirects here after a genuine
- * successful submission. Its sole tracking job is to fire the Meta custom event
- * once on load (see SubmittedTracker). Lives OUTSIDE the app/(site) route group
- * so it has no site chrome. Hidden from search: noindex/nofollow, not in
- * lib/routes.ts (so excluded from nav, footer and the sitemap), unlinked.
+ * successful submission. Lives OUTSIDE the app/(site) route group so it has no
+ * site chrome. Hidden from search: noindex/nofollow, not in lib/routes.ts (so
+ * excluded from nav, footer and the sitemap), unlinked.
+ *
+ * No Meta Pixel event is fired here — Meta blocks the ReceptionistApplication
+ * custom event for this dataset. The GHL application submission remains the
+ * first-party source of truth.
  */
 export const metadata: Metadata = {
   title: "Application Submitted",
@@ -25,9 +27,6 @@ export default function ApplicationSubmittedPage() {
   const year = new Date().getFullYear();
   return (
     <div className="flex min-h-dvh flex-col bg-soft-blue">
-      {/* Fires ReceptionistApplication once on load (genuine successful submission) */}
-      <SubmittedTracker />
-
       {/* Minimal header — logo only, no navigation */}
       <header className="border-b border-navy-50 bg-white/90 backdrop-blur">
         <div className="container-px flex h-[68px] items-center">

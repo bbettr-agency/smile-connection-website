@@ -17,12 +17,6 @@ export function useWhatsAppLead(): Ctx {
 const inputCls =
   "w-full rounded-xl border border-navy-100 bg-white px-4 py-3 text-base text-navy-900 outline-none transition placeholder:text-slate-400 focus:border-brand-green focus:ring-4 focus:ring-brand-green/20";
 
-/** How long the browser waits for our endpoint to CONFIRM the lead was accepted
- *  by GHL before opening WhatsApp anyway. Keeps WhatsApp fast; only a slow/down
- *  GHL hits this ceiling (the send continues best-effort via keepalive, just
- *  uncounted). */
-const ACK_TIMEOUT_MS = 2500;
-
 function buildLeadPayload(name: string, email: string, phone: string) {
   if (!name && !email && !phone) return null; // nothing worth sending
   const [first, ...rest] = name.trim().split(/\s+/).filter(Boolean);
@@ -40,24 +34,22 @@ function buildLeadPayload(name: string, email: string, phone: string) {
 }
 
 /**
- * Send the lead to our own endpoint and resolve TRUE only when it confirms GHL
- * accepted it ({ ok: true }). `keepalive` lets the request continue best-effort
- * during navigation/unload (not guaranteed) if we open WhatsApp before it
- * resolves. Never throws — a failure/timeout resolves FALSE (unconfirmed, not counted).
+ * Best-effort first-party lead capture to our own endpoint (→ GHL webhook).
+ * `keepalive` lets the request continue during navigation/unload so we can open
+ * WhatsApp immediately without waiting. Never throws. No Meta Pixel event is
+ * fired from this flow — Meta blocks custom events for this dataset, so the only
+ * tracking here is the internal GHL capture.
  */
-async function postLead(payload: Record<string, string>): Promise<boolean> {
+function postLead(payload: Record<string, string>): void {
   try {
-    const res = await fetch("/api/whatsapp-lead", {
+    void fetch("/api/whatsapp-lead", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
       keepalive: true,
-    });
-    if (!res.ok) return false;
-    const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-    return data?.ok === true;
+    }).catch(() => {});
   } catch {
-    return false;
+    /* ignore — WhatsApp must never be blocked by capture */
   }
 }
 
@@ -89,30 +81,17 @@ export function WhatsAppLeadProvider({ children }: { children: React.ReactNode }
     };
   }, [isOpen, close]);
 
-  const handleContinue = async (e: React.FormEvent) => {
+  const handleContinue = (e: React.FormEvent) => {
     e.preventDefault();
     const waUrl = buildWhatsAppUrl();
-    const fbq = typeof window !== "undefined" ? window.fbq : undefined;
 
-    // Soft behavioural event — always (user chose the WhatsApp path). NOT a Lead.
-    if (typeof fbq === "function") fbq("trackCustom", "WhatsAppClick");
-
-    // Best-effort capture. Fire LeadSubmitted ONLY if our endpoint confirms GHL
-    // accepted the lead within the ack window — but never block WhatsApp beyond it.
+    // First-party lead capture to GHL only (best-effort, keepalive). No Meta
+    // Pixel event is fired here — Meta blocks custom events for this dataset.
     const payload = buildLeadPayload(name, email, phone);
-    if (payload) {
-      let confirmed = false;
-      const ack = postLead(payload).then((ok) => {
-        confirmed = ok;
-      });
-      await Promise.race([ack, new Promise((r) => setTimeout(r, ACK_TIMEOUT_MS))]);
-      if (confirmed && typeof fbq === "function") {
-        fbq("trackCustom", "LeadSubmitted", { method: "whatsapp" });
-      }
-    }
+    if (payload) postLead(payload);
 
-    // Open WhatsApp regardless of capture outcome (same tab — most reliable in
-    // Meta/IG in-app browsers). Never blocked.
+    // Open WhatsApp immediately (same tab — most reliable in Meta/IG in-app
+    // browsers). Never blocked by capture.
     setIsOpen(false);
     window.location.href = waUrl;
   };
