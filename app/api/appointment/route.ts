@@ -71,21 +71,25 @@ export async function POST(request: Request) {
   const elapsed = Number(raw.t);
   if (Number.isFinite(elapsed) && elapsed > 0 && elapsed < 2000) return json(200, { ok: true });
 
-  const firstName = clean(raw.firstName, 80);
-  const lastName = clean(raw.lastName, 80);
+  // The live form collects a single "Full Name"; split for GHL first/last.
+  const fullName = clean(raw.fullName, 120);
+  const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
+  const lastName = rest.join(" ");
   const email = clean(raw.email, 160).toLowerCase();
   const phone = clean(raw.phone, 40);
-  const serviceInterest = clean(raw.serviceInterest, 80);
+  const service = clean(raw.service, 120);
+  const whenToVisit = clean(raw.whenToVisit, 80);
+  const notes = clean(raw.notes, 1000);
   const whatsappConsent = clean(raw.whatsappConsent, 80);
   const bookingRequestAck = clean(raw.bookingRequestAck, 160);
-  const privacyConsent = raw.privacyConsent === true || clean(raw.privacyConsent) === "true";
+  const consent = raw.consent === true || clean(raw.consent) === "true";
 
-  // Server-side validation (safety net behind client validation).
+  // Server-side validation — matches the live form's required fields.
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const phoneOk = phone.replace(/[^\d]/g, "").length >= 7;
-  if (!firstName || !emailOk || !phoneOk || !serviceInterest) return json(422, { ok: false, error: "invalid" });
+  if (!firstName || !emailOk || !phoneOk || !service || !whenToVisit || !notes) return json(422, { ok: false, error: "invalid" });
   // Consent is mandatory for a healthcare enquiry.
-  if (!whatsappConsent || !bookingRequestAck || !privacyConsent) return json(422, { ok: false, error: "consent_required" });
+  if (!whatsappConsent || !bookingRequestAck || !consent) return json(422, { ok: false, error: "consent_required" });
 
   // Attribution (first-touch handled server-side in submitLead).
   const attrRaw = (raw.attribution && typeof raw.attribution === "object" ? raw.attribution : {}) as Record<string, unknown>;
@@ -102,17 +106,14 @@ export async function POST(request: Request) {
       lastName,
       email,
       phone,
-      serviceInterest,
-      whenToVisit: clean(raw.whenToVisit, 80),
-      preferredTime: clean(raw.preferredTime, 80),
-      bookingReadiness: clean(raw.bookingReadiness, 80),
-      priceAck: clean(raw.priceAck, 120),
+      service,
+      whenToVisit,
       whatsappConsent,
       bookingRequestAck,
-      notes: clean(raw.notes, 1000),
+      notes,
       attribution,
       source: "Website Appointment Form",
-      opportunityName: `${firstName} ${lastName}`.trim(),
+      opportunityName: fullName,
     });
   } catch {
     return json(502, { ok: false, error: "crm_unavailable" });
@@ -121,7 +122,7 @@ export async function POST(request: Request) {
   if (!result.ok) return json(502, { ok: false, error: "crm_failed" });
 
   // Minimal, non-sensitive payload for the in-memory personalized WhatsApp step.
-  return json(200, { ok: true, firstName: result.firstName || firstName, preferredTime: result.preferredTime || "" });
+  return json(200, { ok: true, firstName: result.firstName || firstName, service: result.service || service, whenToVisit: result.whenToVisit || whenToVisit });
 }
 
 export async function GET() {

@@ -38,13 +38,12 @@ const ATTR_FIELD_IDS: Record<string, string> = {
   ad_id: "Xp1BStIUpBGFlqqY5Ata",
 };
 
-/** Appointment custom-field IDs (verified live). */
+/** Appointment custom-field IDs — verified against the live GHL form
+ *  "Dental Consultation Request" (P2Y5WxKuwfIy22vRECc1). */
 const APPT_FIELD_IDS = {
-  service_interest: "ZN2XO17olOHBRAFizJ6Y",
+  // "What would you like to visit us for?" (the form's service field)
+  service: "cKOAJfOxFm4hxlObInYb",
   when_to_visit: "2zxPfN9huv8Ne87GC24L",
-  preferred_time: "IT27iZ96BOLtJ1EqruFZ",
-  booking_readiness: "Y6IIIhLqmJjF38PRFrdS",
-  price_ack: "xjnPJfGVv0idlMaobEib",
   whatsapp_consent: "8pBpKaWMq3q8KPxLVw1Z",
   booking_request_ack: "KOumWFNlLkyNPpGnVTF7",
   notes: "h9DJXuEBrX53zXb01EYj",
@@ -61,7 +60,7 @@ export const ATTR_KEYS = [
   "ad_id",
 ] as const;
 
-type CustomField = { id: string; value: string };
+type CustomField = { id: string; value: string | string[] };
 
 function authHeaders(): HeadersInit {
   // In production the token comes from the Vercel env var. In the sandbox the
@@ -105,11 +104,8 @@ export type LeadInput = {
   email?: string;
   phone?: string;
   /** Appointment fields (all optional — WhatsApp mini-form sends none). */
-  serviceInterest?: string;
+  service?: string;
   whenToVisit?: string;
-  preferredTime?: string;
-  bookingReadiness?: string;
-  priceAck?: string;
   whatsappConsent?: string;
   bookingRequestAck?: string;
   notes?: string;
@@ -128,7 +124,8 @@ export type LeadResult = {
   opportunityCreated?: boolean;
   /** Minimal, non-sensitive data for the in-memory personalized WhatsApp message. */
   firstName?: string;
-  preferredTime?: string;
+  service?: string;
+  whenToVisit?: string;
   error?: string;
 };
 
@@ -159,6 +156,13 @@ function pushField(arr: CustomField[], id: string, value?: string) {
   if (v) arr.push({ id, value: v });
 }
 
+/** Multi-option / checkbox fields: send as an ARRAY so GHL stores the exact
+ *  single option even when it contains a comma (a plain string would be split). */
+function pushOption(arr: CustomField[], id: string, value?: string) {
+  const v = (value ?? "").toString().trim();
+  if (v) arr.push({ id, value: [v] });
+}
+
 /**
  * Submit a website enquiry to GHL: upsert contact + fields + first-touch
  * attribution + tag + (deduped) opportunity. Idempotent on retry.
@@ -178,13 +182,12 @@ export async function submitLead(input: LeadInput): Promise<LeadResult> {
 
   // 2. Build custom fields.
   const customFields: CustomField[] = [];
-  pushField(customFields, APPT_FIELD_IDS.service_interest, input.serviceInterest);
-  pushField(customFields, APPT_FIELD_IDS.when_to_visit, input.whenToVisit);
-  pushField(customFields, APPT_FIELD_IDS.preferred_time, input.preferredTime);
-  pushField(customFields, APPT_FIELD_IDS.booking_readiness, input.bookingReadiness);
-  pushField(customFields, APPT_FIELD_IDS.price_ack, input.priceAck);
-  pushField(customFields, APPT_FIELD_IDS.whatsapp_consent, input.whatsappConsent);
-  pushField(customFields, APPT_FIELD_IDS.booking_request_ack, input.bookingRequestAck);
+  // Multi-option / checkbox fields → arrays (preserve exact option incl. commas).
+  pushOption(customFields, APPT_FIELD_IDS.service, input.service);
+  pushOption(customFields, APPT_FIELD_IDS.when_to_visit, input.whenToVisit);
+  pushOption(customFields, APPT_FIELD_IDS.whatsapp_consent, input.whatsappConsent);
+  pushOption(customFields, APPT_FIELD_IDS.booking_request_ack, input.bookingRequestAck);
+  // Free-text field → string.
   pushField(customFields, APPT_FIELD_IDS.notes, input.notes);
 
   // Attribution: only on FIRST touch — never overwrite an existing contact's
@@ -239,6 +242,7 @@ export async function submitLead(input: LeadInput): Promise<LeadResult> {
     created: Boolean(contact?.new),
     opportunityCreated,
     firstName: input.firstName?.trim() || undefined,
-    preferredTime: input.preferredTime?.trim() || undefined,
+    service: input.service?.trim() || undefined,
+    whenToVisit: input.whenToVisit?.trim() || undefined,
   };
 }
