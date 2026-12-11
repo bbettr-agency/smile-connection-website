@@ -4,6 +4,7 @@ import { site } from "@/lib/site";
 import { navLinks, serviceLinks, routes } from "@/lib/routes";
 import { PhoneIcon, WhatsAppIcon, MailIcon, PinIcon, ClockIcon } from "@/components/ui/Icons";
 import { WhatsAppLink } from "@/components/whatsapp/WhatsAppLink";
+import { GoogleFavoritesLink } from "@/components/ui/GoogleFavoritesLink";
 
 export function Footer() {
   const year = new Date().getFullYear();
@@ -35,6 +36,7 @@ export function Footer() {
                 {site.address.full}
               </a>
             </div>
+            <GoogleFavoritesLink />
           </div>
 
           {/* Pages */}

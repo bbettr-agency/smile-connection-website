@@ -19,6 +19,9 @@ export const site = {
     "A premium dental studio in Newlands, Pretoria — offering the full spectrum of care from routine check-ups to advanced cosmetic smile makeovers.",
   founded: "2009",
   url: "https://www.smileconnection.co.za",
+  // Domain passed to Google's "Add to favorites" deeplink
+  // (https://www.google.com/preferences/favorites?q=<domain>).
+  favoritesDomain: "smileconnection.co.za",
   // Date the site content was last reviewed/updated (ISO). Bump when copy changes.
   contentUpdated: "2026-11-17",
   // Logo lives in /public. This is the official Smile Connection artwork.
