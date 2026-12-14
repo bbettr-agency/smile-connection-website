@@ -2,13 +2,11 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
-import { MetaPixelView } from "@/components/analytics/MetaPixel";
+import { MetaPixel } from "@/components/analytics/MetaPixel";
 import { site } from "@/lib/site";
 
 /** Google Tag Manager container ID — loaded globally on every route. */
 const GTM_ID = "GTM-PPBC33D";
-/** Meta Pixel ID — installed directly in code (not via GTM). */
-const META_PIXEL_ID = "1727615574819876";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
@@ -64,22 +62,6 @@ f.parentNode.insertBefore(j,f);
         </Script>
         {/* End Google Tag Manager */}
 
-        {/* Meta Pixel — installed directly in code (NOT via GTM). Loads on
-            every route; fires the initial PageView here, with SPA route-change
-            PageViews handled by <MetaPixelView />. */}
-        <Script id="meta-pixel" strategy="afterInteractive">
-          {`!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${META_PIXEL_ID}');
-fbq('track', 'PageView');`}
-        </Script>
-        {/* End Meta Pixel */}
       </head>
       <body className="min-h-dvh">
         {/* Google Tag Manager (noscript) — immediately after opening <body> */}
@@ -94,18 +76,11 @@ fbq('track', 'PageView');`}
         </noscript>
         {/* End Google Tag Manager (noscript) */}
 
-        {/* Meta Pixel (noscript fallback) */}
-        {/* Rendered as raw HTML so React doesn't hoist the <img> into a
-            <link rel="preload"> (which made JS-enabled browsers fetch it too). */}
-        <noscript
-          dangerouslySetInnerHTML={{
-            __html: `<img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=PageView&noscript=1" />`,
-          }}
-        />
-        {/* End Meta Pixel (noscript) */}
-
-        {/* Fires Meta Pixel PageView on client-side route changes (all routes) */}
-        <MetaPixelView />
+        {/* Meta Pixel — installed directly in code (NOT via GTM), and loaded
+            ONLY on general informational pages (see components/analytics/
+            MetaPixel.tsx). No noscript fallback: a server-rendered image can't
+            be limited to those pages, so it would track excluded pages too. */}
+        <MetaPixel />
 
         {children}
 

@@ -37,23 +37,25 @@ Project memory for Claude Code. Keep this current as the site evolves.
 
 ## Analytics & tracking (installed directly in code — NOT in GTM)
 - **Google Tag Manager** (`GTM-PPBC33D`): in `app/layout.tsx` via `next/script` (afterInteractive) in `<head>` + noscript after `<body>`. Managed separately by another agency (Google Ads) — keep Meta OUT of GTM.
-- **Meta Pixel** (`1727615574819876`): installed directly in `app/layout.tsx` (base via `next/script` afterInteractive in `<head>`, noscript `<img>` after `<body>`). The pixel ID is defined as a **local const in the server layout** — do NOT import it from the `"use client"` `MetaPixel.tsx`, or Next serializes it as `[object Object]`.
-  - `components/analytics/MetaPixel.tsx` (`"use client"`): `MetaPixelView` fires `PageView` on App Router route changes (skips first render; initial PageView comes from the base snippet). Also exports a `trackMetaPixel(event, params)` helper for future events.
+- **Meta Pixel** (`1727615574819876`) — **restricted healthcare dataset** (Meta case 40612100318404733: Lead, Contact, SubmitApplication restricted; custom events blocked). Loaded by `<MetaPixel />` (`components/analytics/MetaPixel.tsx`, mounted in `app/layout.tsx`) **only on general pages: `/`, `/about-us`, `/services`, `/gallery`** (`META_ALLOWED_PATHS`). Never on treatment pages, `/contact-us`, `/thank-you`, recruitment, privacy, 404. No noscript fallback (can't be route-limited).
+  - Events: `PageView` + parameterless `ViewContent` per allowed page view — nothing else. **No Lead/Contact/custom events, no ViewContent on enquiries/completions.** `autoConfig` off, `disablePushState` on.
+  - Invariant: **the pixel never shares a document with an excluded page or a personal-info input** (Meta `pdl_auto_pii` / `signals/pdl/query` concern). Once loaded, links to excluded pages become full page loads (`target="_top"` trick), back/forward to them reloads, and a reload fallback covers anything else. The WhatsApp CTA on a pixel page reloads the same page with `?enquiry=whatsapp` (pixel skipped, flag stripped, scroll restored, form opens).
+  - Do not re-add a global pixel `<Script>` in the layout or any Meta event in form/thank-you/WhatsApp flows.
 - **Conversion flow (GHL form → WhatsApp):** GHL form on `/contact-us` redirects on submit to **`/thank-you?wa=<encoded-whatsapp-url>`**.
   - `app/thank-you/page.tsx` (noindex, excluded from sitemap, not in nav) reads/validates the `wa` param (`resolveWhatsAppUrl`): WhatsApp hosts only, blocks open-redirect/XSS, falls back to `https://wa.me/27794716319`. **Gotcha:** Next decodes the query once, so do NOT decode again (would turn `%0A` into real newlines that the URL parser strips → message loses line breaks). Only decode if not already absolute; return the validated original string (not `url.toString()`).
-  - `app/thank-you/ThankYouActions.tsx` (`"use client"`): fires **`fbq('trackCustom','AppointmentRequest')`** once on load (NOT standard `Lead` — Meta suppresses `Lead` under health-category restrictions). Polls until `window.fbq` exists (250ms, ~10s cap) because the afterInteractive pixel can init after the effect; sets the once-guard only AFTER it fires. On "Continue to WhatsApp": fires **`fbq('track','Contact')`**, waits 250ms, then `window.location.href = waUrl`.
+  - (Historical) `/thank-you` previously fired `AppointmentRequest`/`Contact` — **removed**; it now fires no Meta events and the pixel does not load there.
   - The old GHL `postMessage` Lead listener in `ContactForm.tsx` was **removed** — tracking lives only on `/thank-you` (fires exactly once).
   - **GHL redirect to set:** `https://smileconnection.co.za/thank-you?wa={{whatsapp_merge_url}}` (URL-encode the merge value).
-  - In Meta, `AppointmentRequest` is a **custom** event → create a Custom Conversion to optimize/report on it (won't show under standard "Leads").
+  - Appointment form (`AppointmentForm.tsx` → `/api/appointment` → GHL webhook `GHL_APPOINTMENT_WEBHOOK_URL`) fires **no** Meta event.
 - **WhatsApp lead-capture modal (Meta Ads → WhatsApp) — LIVE.** All direct WhatsApp CTAs (Navbar, MobileCTABar, Footer, Hero, FinalCTA, ServicePageTemplate, contact-us) open a small **Name/Email/Phone** modal, then open WhatsApp with a pre-filled message. **WhatsApp must NEVER be blocked/delayed** by lead capture.
-  - `components/whatsapp/WhatsAppLeadProvider.tsx` (`"use client"`, mounted once in `app/(site)/layout.tsx`) — the modal + context. On "Continue to WhatsApp": best-effort `navigator.sendBeacon('/api/whatsapp-lead', json)` (fallback `fetch` `keepalive`), fires `fbq('trackCustom','WhatsAppClick')`, then `window.location.href = buildWhatsAppUrl()` **same-tab** (most reliable in Meta/IG in-app browsers). Nothing awaited.
+  - `components/whatsapp/WhatsAppLeadProvider.tsx` (`"use client"`, mounted once in `app/(site)/layout.tsx`) — the modal + context. On "Continue to WhatsApp": best-effort `navigator.sendBeacon('/api/whatsapp-lead', json)` (fallback `fetch` `keepalive`), then `window.location.href = buildWhatsAppUrl()` **same-tab** (most reliable in Meta/IG in-app browsers). Nothing awaited.
   - `components/whatsapp/WhatsAppLink.tsx` (`"use client"`) — CTA used everywhere; renders a real pre-filled `wa.me` anchor and intercepts click → opens modal. **Progressive enhancement:** if JS fails, the anchor still opens WhatsApp (no capture).
   - `lib/whatsapp.ts` — `WHATSAPP_MESSAGE` ("Hi Smile Connection, I'd like to enquire about booking a dental appointment."), `buildWhatsAppUrl()`, UTM capture→`sessionStorage`.
   - `components/ui/Button.tsx` exports `buttonClasses(variant,size,className)` so `WhatsAppLink` matches Button styling exactly.
   - **Server proxy:** `app/api/whatsapp-lead/route.ts` (nodejs, dynamic) forwards clean JSON to the GHL Inbound Webhook via **server-only env `GHL_WHATSAPP_WEBHOOK_URL`** (NEVER in client/source — set in Vercel). Same-origin guard, field whitelist + sanitise, 8KB cap, 5s timeout, **always returns 204** (best-effort; GHL downtime never affects the visitor).
   - Payload keys (GHL maps these): `first_name, last_name, name, email, phone, source` (`Meta Ads / Website`), `tag` (`Meta Ads - WhatsApp Lead`), `page`, `utm_source/medium/campaign/content`.
   - **GHL pipeline:** *Patient Enquiries* → stages: New Enquiry / In Conversation / Appointment Booked / Attended (use opportunity Won/Lost **status**, not extra stages). Webhook workflow: Create/Update Contact → Add Tag → Create Opportunity in **New Enquiry**.
-  - Tracking: **`WhatsAppClick` custom event only** (no `WhatsAppLead` — can't confirm capture without delaying WhatsApp). Create a Meta Custom Conversion on `WhatsAppClick` to optimise/report.
+  - Tracking: **no Meta event** in the WhatsApp flow (GHL capture only).
   - ⚠️ My sandbox's **egress proxy blocks `leadconnectorhq.com` and the live domain** (403) — I cannot POST to the GHL webhook or hit the live site from here. Webhook tests / live checks must be run client-side (reqbin.com, curl from your machine, or a live-site click).
 
 
@@ -69,7 +71,7 @@ Project memory for Claude Code. Keep this current as the site evolves.
 - Schema: Dentist (+`employee` → Person), Person (Dr Kleynhans, verified creds only), WebSite (site layout); MedicalProcedure + MedicalWebPage + FAQPage + Breadcrumb on service pages. Never add AggregateRating/Review or a `reviewedBy` unless real/confirmed.
 - `public/llms.txt` — keep in sync with services/NAP. `/privacy-policy` (POPIA) describes only real data flows; client should have it legally reviewed.
 - Security headers in `next.config.js` `headers()` (no CSP yet — would need GTM/Meta/GHL/SociableKit allowances; start Report-Only).
-- Meta Pixel noscript is rendered via `dangerouslySetInnerHTML` so React doesn't hoist it into a preload.
+- Meta Pixel has no noscript fallback (removed: it would have tracked excluded pages).
 - Off-site (client action): WhatClinic/Cylex/SA Business Directory list an OLD address (342 Glenwood Rd, Lynnwood), phone 012 348 4182, "paediatric" care and a "Dr Vilje Truscott" — must be claimed/corrected.
 
 ## Outstanding TODO

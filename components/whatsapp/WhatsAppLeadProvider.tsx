@@ -4,6 +4,14 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { WhatsAppIcon } from "@/components/ui/Icons";
 import { buttonClasses } from "@/components/ui/Button";
 import { buildWhatsAppUrl, captureUtms, getStoredUtms } from "@/lib/whatsapp";
+import {
+  WA_ENQUIRY_PARAM,
+  WA_ENQUIRY_VALUE,
+  isMetaPixelLoaded,
+  setPiiFormOpen,
+} from "@/components/analytics/MetaPixel";
+
+const SCROLL_KEY = "sc_wa_scroll";
 
 type Ctx = { open: () => void };
 const WhatsAppLeadContext = createContext<Ctx | null>(null);
@@ -61,8 +69,44 @@ export function WhatsAppLeadProvider({ children }: { children: React.ReactNode }
   const firstFieldRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => captureUtms(), []);
+  useEffect(() => setPiiFormOpen(isOpen), [isOpen]);
 
-  const open = useCallback(() => setIsOpen(true), []);
+  // Arrived via a pixel-free reload (see `open`): drop the flag from the URL,
+  // restore the scroll position and show the form.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get(WA_ENQUIRY_PARAM) !== WA_ENQUIRY_VALUE) return;
+    setPiiFormOpen(true);
+    url.searchParams.delete(WA_ENQUIRY_PARAM);
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    try {
+      const y = Number(sessionStorage.getItem(SCROLL_KEY));
+      sessionStorage.removeItem(SCROLL_KEY);
+      if (y > 0) window.scrollTo(0, y);
+    } catch {
+      /* storage unavailable — stay at the top */
+    }
+    setIsOpen(true);
+  }, []);
+
+  // Personal details must never be typed into a page where the Meta Pixel has
+  // loaded. If it has (general pages only), reload the same page without the
+  // pixel and open the form there; otherwise open it in place.
+  const open = useCallback(() => {
+    if (!isMetaPixelLoaded()) {
+      setPiiFormOpen(true);
+      setIsOpen(true);
+      return;
+    }
+    try {
+      sessionStorage.setItem(SCROLL_KEY, String(Math.round(window.scrollY)));
+    } catch {
+      /* ignore */
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set(WA_ENQUIRY_PARAM, WA_ENQUIRY_VALUE);
+    window.location.assign(url.toString());
+  }, []);
   const close = useCallback(() => setIsOpen(false), []);
 
   // Focus first field + lock scroll + Escape to close while open.
@@ -85,15 +129,10 @@ export function WhatsAppLeadProvider({ children }: { children: React.ReactNode }
     e.preventDefault();
     const waUrl = buildWhatsAppUrl();
 
-    // First-party lead capture to GHL (best-effort, keepalive) + the standard
-    // Meta Lead conversion, fired ONCE when the mini-form details are captured.
-    // No parameters are sent to Meta (no name, email, phone, value) — only Meta's
-    // own non-patient identifiers (fbp, user-agent, IP) are attached.
+    // First-party lead capture to GHL only (best-effort, keepalive). No Meta
+    // event: Lead/Contact are restricted for this healthcare dataset.
     const payload = buildLeadPayload(name, email, phone);
-    if (payload) {
-      postLead(payload);
-      if (typeof window.fbq === "function") window.fbq("track", "Lead");
-    }
+    if (payload) postLead(payload);
 
     // Open WhatsApp immediately (same tab — most reliable in Meta/IG in-app
     // browsers). Never blocked by capture.
