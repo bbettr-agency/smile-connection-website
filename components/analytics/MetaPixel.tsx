@@ -49,6 +49,22 @@ export function setPiiFormOpen(open: boolean): void {
   piiFormOpen = open;
 }
 
+/**
+ * The pixel reports `document.referrer`, which never changes for a document. If
+ * this document was opened from an excluded page on this site (e.g. "open in
+ * new tab" from a treatment page), loading the pixel would send that page's URL
+ * to Meta — so such a document never loads it.
+ */
+function hasExcludedReferrer(): boolean {
+  if (!document.referrer) return false;
+  try {
+    const ref = new URL(document.referrer);
+    return ref.origin === window.location.origin && !isMetaAllowedPath(ref.pathname);
+  } catch {
+    return true; // unparseable: be conservative
+  }
+}
+
 function loadMetaPixel(): void {
   if (isMetaPixelLoaded()) return;
   // Standard Meta base code, plus two privacy settings:
@@ -82,7 +98,8 @@ function loadMetaPixel(): void {
  * Meta Pixel, restricted to general informational pages.
  *
  *  - Loads only when the current page is allowed, no personal-information form
- *    is open, and the page wasn't opened for a WhatsApp enquiry.
+ *    is open, the page wasn't opened for a WhatsApp enquiry, and the document
+ *    wasn't opened from an excluded page (its URL would be sent as referrer).
  *  - Sends `PageView` + `ViewContent` (no parameters) once per allowed page
  *    view. Nothing is sent for enquiries or form completions.
  *  - Once the pixel is in a document, moving to an excluded page is a full page
@@ -97,7 +114,7 @@ export function MetaPixel() {
     const allowed = isMetaAllowedPath(pathname);
 
     if (!isMetaPixelLoaded()) {
-      if (!allowed || piiFormOpen) return;
+      if (!allowed || piiFormOpen || hasExcludedReferrer()) return;
       const params = new URLSearchParams(window.location.search);
       if (params.get(WA_ENQUIRY_PARAM) === WA_ENQUIRY_VALUE) return;
       loadMetaPixel();
